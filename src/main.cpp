@@ -3,7 +3,7 @@
 #include <hardware/pwm.h>
 #include <hardware/sync.h>
 #include "audio.h"
-#include "banks.h"
+#include "user_banks.h"
 #ifndef TALKO_PANEL_HOST
 #include "talko_startup.h"
 #endif
@@ -12,8 +12,9 @@ namespace {
 constexpr uint ErrorPin=0,GatePin=2,EncoderA=3,EncoderB=4,SegmentA=5,DecimalPoint=12;
 constexpr uint SelectPin=13,ModeB=14,ModeA=15,SoundPin=26,FxPin=27,SpeedPin=28,PitchPin=29;
 constexpr uint Brightness=100;
-constexpr uint8_t BankGlyphs[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f,0x77,0x7c,0x39,0x5e,0x79,0x71};
-static_assert(BankCount<=sizeof(BankGlyphs));
+constexpr uint8_t BankGlyphs[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f,
+                                0x77,0x7c,0x39,0x5e,0x79,0x71,0x3d,0x76,0x30};
+static_assert(UserBanks::End == sizeof(BankGlyphs));
 constexpr uint8_t FxGlyphs[]={0x40,0x5c,0x50,0x5e,0x39,0x6d,0x38,0x76};
 static_assert(sizeof(FxGlyphs)==unsigned(Fx::Count));
 constexpr uint8_t ModeGlyphs[]={0x6d,0x3d,0x67};
@@ -54,7 +55,7 @@ void encoderInterrupt(){
   if(encoderSteps==4 || encoderSteps==-4){
     int direction=encoderSteps>0?1:-1;encoderSteps=0;
     if(fxPage)fxCursor=Panel::bounded(int(fxCursor)+direction,unsigned(Fx::Count)-1);
-    else bankCursor=Panel::bounded(int(bankCursor)+direction,BankCount-1);
+    else bankCursor=Panel::bounded(int(bankCursor)+direction,UserBanks::End-1);
   }
 }
 void gateInterrupt(){
@@ -117,7 +118,7 @@ void loop(){
   setPanelControls(controls,modeChanged||errorChanged||selected||encoderMoved);
   if(!closed){
     if(modeChanged && mode==PlaybackMode::Gate && gate)++opens;
-    for(unsigned n=0;n<opens;++n)triggerAudio(bank,Panel::selection(soundPot.value(),banks[bank].count),mode);
+    for(unsigned n=0;n<opens;++n)triggerAudio(bank,Panel::selection(soundPot.value(),UserBanks::bankSize(bank)),mode);
   }
   if(moved||selected||errorChanged||encoderMoved||modeChanged||events||audioBusy()||audioFrozen()||errorButton.held)lastActivity=now;
   uint8_t glyph=fxPage?FxGlyphs[effect]:BankGlyphs[bank];

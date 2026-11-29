@@ -2067,8 +2067,8 @@ static void next_command(sj_chip *sj) {
       switch (code) {
       case 7: sj->fast = true; break;
       case 8: sj->slow = true; break;
-      case 14: sj->stress = true; break;
-      case 15: sj->relax = true; break;
+      case 14: sj->stress = true; sj->relax = false; break;
+      case 15: sj->stress = false; sj->relax = true; break;
       case 20: sj->volume = data > 127 ? 127 : data; break;
       case 21: sj->speed = data > 127 ? 127 : data; break;
       case 22: sj->pitch = data; break;
@@ -2348,6 +2348,9 @@ static SJ_RAM_CODE float tick(sj_chip *sj) {
 
   sj->tick_code = (uint8_t)(peek(sj, 0) >= 128 ? peek(sj, 0) : 0);
   sj->tick_position = sj->retired_bytes;
+  // SpeakJet describes these as high/low tone on the next phoneme. Use a
+  // two-semitone pitch change and mild gain change, including unvoiced sounds.
+  const bool accented = (sj->stress || sj->relax) && sj->tick_code >= 128 && sj->tick_code <= 199;
   const segment *s = &sj->seg[sj->cur];
   if (sj->interpolation_ticks != s->ticks) {
     sj->interpolation_ticks = s->ticks;
@@ -2447,7 +2450,10 @@ static SJ_RAM_CODE float tick(sj_chip *sj) {
        * at Pitch plus the part's offset (C1, C2, C3, C6, C7: the same offset at
        * Pitch 60, 88 and 150 on both units, gliding within the part) */
       /* the offset from integers and one division, so every compiler gets the same period */
-      float rate = performance_pitch(sj) + s->pa + (s->ticks > 1 ? (float)((s->pb - s->pa) * sj->tick) / (s->ticks - 1) : s->pb - s->pa);
+      float pitch = performance_pitch(sj);
+      if (accented)
+        pitch *= sj->stress ? 1.122462f : 0.890899f;
+      float rate = pitch + s->pa + (s->ticks > 1 ? (float)((s->pb - s->pa) * sj->tick) / (s->ticks - 1) : s->pb - s->pa);
       if (rate < 10.0f)
         rate = 10.0f;
       /* the voice counts a 16-bit phase up by floorf(rate * 65536 / 8000) a tick: floorf(65536 / step) + 1 ticks
@@ -2681,6 +2687,8 @@ static SJ_RAM_CODE float tick(sj_chip *sj) {
     v = y;
   }
   sj->vbed = (s->flags & FX_VOICED) && !(s->flags & (FX_ALL | FX_SMOOTH));
+  if (accented)
+    v *= sj->stress ? 1.12f : 0.89f;
   v = output_stage(sj, v, s->voiced && !(s->flags & (FX_VOICED | FX_PULSED)));
   /* 0.5.4: the effects' output through a 40 Hz high-pass after the output stage (B2 A0 C7 R5 R7, all four takes: nothing under ~50 Hz on the
    * chip where ours was 15-22 dB up - the AtariVox's output stage; effects' mean X unchanged) */

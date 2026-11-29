@@ -1,9 +1,12 @@
 # Talko_SpeakJet
 
 Speech and sound firmware for the **Polaxis Talko 2 (RP2040)**, based on
-SpeakJet. Version **1.0** has 14 banks, 347 selections, live pitch/speed,
-effects, ERROR freeze and native phoneme blending in Queue mode.
+SpeakJet. Version **1.1** adds five user banks with ten slots each and a
+USB vocabulary editor. The firmware has 14
+factory banks, 347 factory selections, live pitch/speed, effects, ERROR freeze
+and native phoneme blending in Queue mode.
 
+[Open the vocabulary editor](https://deladriere.github.io/Talko_SpeakJet/GUI/) ·
 [User manual](https://www.polaxis.be/talko-speakjet-user-manual/) ·
 [Firmware catalogue and browser installer](https://www.polaxis.be/talko-alternative-firmwares/).
 
@@ -11,7 +14,8 @@ The 1.0 engine updates phoneme transitions and effect timing. To reproduce the e
 
 ## Install
 
-1. Download [Talko_SpeakJet-1.0.uf2](firmware/Talko_SpeakJet-1.0.uf2).
+1. Download [Talko SpeakJet 1.1](https://github.com/deladriere/Talko_SpeakJet/releases/download/v1.1/Talko_SpeakJet-1.1.uf2)
+   or use the [browser installer](https://www.polaxis.be/talko-alternative-firmwares/).
 2. Connect Talko by USB. Hold **BOOTSEL**, press and release **RESET**, then
    release BOOTSEL when the `RPI-RP2` drive appears.
 3. Copy the UF2 to that drive. Talko restarts and announces its version.
@@ -44,7 +48,7 @@ High-pass. Delay is selected by default.
 ## Banks
 
 The seven original Emy groups follow the curated banks, in their original
-order. The display continues after 9 with **A, b, C, d**.
+order. The display continues after 9 with **A, b, C, d**, then **E–I**.
 
 | Display | Bank | Entries |
 |---|---|---:|
@@ -62,12 +66,54 @@ order. The display continues after 9 with **A, b, C, d**.
 | b | All | 72 |
 | C | All Effects | 55 |
 | d | DTMF | 12 |
+| E–I | User vocabulary | 10 per bank |
 
 [Full word lists and bank editing](banks/README.md).
 
+## Vocabulary editor
+
+Open the [vocabulary editor](https://deladriere.github.io/Talko_SpeakJet/GUI/) in
+desktop Chrome or Edge, connect Talko by USB, and click **Connect**. The header
+shows GUI **1.0** and the connected firmware ID. Pick **bank E–I**, choose one of the ten slots, and type a word or
+short phrase. **Convert to phonemes** uses the bundled CMU-derived English
+SpeakJet dictionary. To change pronunciation independently of the saved label,
+put a spelling such as `kompiuter` in **Pronunciation spelling**. An unfamiliar
+word is approximated using rules based on the
+[SpeakJet Translator](https://deladriere.github.io/SpeakJet_translator/).
+Edit the resulting chain and use **Preview** to listen on Talko.
+**Save bank** stores the entire bank in flash when Talko is idle. **Read bank**
+reloads the saved slots. Empty slots are silent. The SOUND knob covers the
+ten slots across its full travel. In Speech mode, a short trigger plays the
+whole selection.
+
+The **Phonemes** palette has all 72 native SpeakJet phonemes from IY to PO.
+Click a sound to insert its mnemonic at the cursor, or delete the sounds you
+want to replace before inserting new ones.
+
+The colored buttons insert commands at the phoneme cursor. Fast, Slow, Stress
+and Relax apply to the next phoneme. Stress raises pitch and level, and Relax
+lowers them. Bend changes the voice character and
+takes a value from 0 to 15. For example, `\BEND(5)` inserts Bend and
+selects the 5 so you can type a different value. Pause uses 10 ms steps, so
+`\DELAY(3)` is 30 ms. A command and its value use two of a slot's 64 bytes. See the
+[SpeakJet command set](https://www.magnevation.com/pdfs/speakjetusermanual.pdf#page=15).
+
+Disconnect the editor before opening the port in Console. Select Console’s
+**S.A.M.** phoneme model for animation. The saved labels also work as captions
+with **Spoken labels (bottom)**. The banks play from the panel after a power
+cycle, with or without USB.
+
+GitHub Pages serves the editor over HTTPS for Web Serial. Keep the three
+files in [GUI/](GUI/) together when copying the editor. The dictionary is a
+separate JavaScript file that the editor loads locally. To regenerate it:
+
+~~~sh
+python3 scripts/generate_editor_dictionary.py /path/to/SpeakJet_vox/SD/cmudict.txt
+~~~
+
 ## USB serial
 
-The USB name is **Talko_SpeakJet 1.0**. Normal output is only the spoken
+The USB name is **Talko_SpeakJet 1.1**. Normal output is only the spoken
 label, one line per utterance, including repeated Queue selections.
 [Optional developer commands and Console animation](docs/DEVELOPMENT.md#serial-interface).
 

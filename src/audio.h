@@ -1,8 +1,8 @@
 #pragma once
 #include "panel_logic.h"
 #include <stdint.h>
-constexpr uint8_t VersionMajor=1, VersionMinor=0;
-constexpr const char *FirmwareVersion="1.0";
+constexpr uint8_t VersionMajor=1, VersionMinor=1;
+constexpr const char *FirmwareVersion="1.1";
 struct PanelControls {
   uint16_t pitch=2048,speed=2048,fx=0;
   Fx effect=Fx::Delay;

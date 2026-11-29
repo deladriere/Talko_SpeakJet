@@ -1,5 +1,5 @@
 #include "audio.h"
-#include "banks.h"
+#include "user_banks.h"
 #include "dsp.h"
 #ifndef TALKO_CONSOLE_HOST
 #include "talko_startup.h"
@@ -17,6 +17,12 @@
 
 namespace {
 
+#ifdef TALKO_DIAGNOSTICS
+constexpr const char *FirmwareBuild = "diagnostic";
+#else
+constexpr const char *FirmwareBuild = "normal";
+#endif
+
 constexpr uint AudioPin = 1;
 constexpr uint CarrierCycles = 12;
 constexpr uint BlockSamples = 64;
@@ -27,8 +33,9 @@ constexpr uint PrefillSamples = BlockSamples * 2;
 // Leave room for a new gate to affect a phoneme that is still playing.
 constexpr uint QueueAheadSamples = BlockSamples * 3;
 constexpr uint PendingCapacity = 16;
-constexpr uint8_t StartupBank = BankCount;
-constexpr uint8_t FreezeBank = BankCount + 2;
+constexpr uint8_t StartupBank = UserBanks::End;
+constexpr uint8_t RawBank = StartupBank + 1;
+constexpr uint8_t FreezeBank = StartupBank + 2;
 // SpeakJet allophones PO, OWIY, NE, TT.
 constexpr uint8_t point[] = {199, 156, 141, 191};
 static_assert((RingSize & RingMask) == 0 &&
@@ -40,22 +47,26 @@ struct Request {
   uint8_t item;
   PlaybackMode mode;
   uint8_t byteCount = 0;
-  uint8_t bytes[64] = {};
+  uint8_t bytes[SJ_BUFFER_SIZE] = {};
 };
 
 enum class Event : uint8_t { Play, Done, Cut, Error, Queued, Dropped };
 
 struct Report {
+  Report() = default;
+  Report(const Request &request, Event event);
+
   Request request;
   Event event;
-  uint32_t blocks;
-  uint32_t totalUs;
-  uint32_t peakUs;
-  uint32_t lateBlocks;
-  uint32_t underrunEvents;
-  uint32_t underrunSamples;
-  uint8_t pending;
-  uint8_t bufferBytes;
+  uint32_t blocks = 0;
+  uint32_t totalUs = 0;
+  uint32_t peakUs = 0;
+  uint32_t lateBlocks = 0;
+  uint32_t underrunEvents = 0;
+  uint32_t underrunSamples = 0;
+  uint8_t pending = 0;
+  uint8_t bufferBytes = 0;
+  char userLabel[UserBanks::LabelBytes + 1] = {};
 };
 
 std::atomic<uint32_t> performance{(256u<<16)|256u};
@@ -173,7 +184,8 @@ bool cancelled(const Request &request) {
 
 Entry bankEntry(const Request &request) {
   if (request.bank == FreezeBank) return {"ERROR", point, 0, 0};
-  if (request.byteCount) return {"RAW", request.bytes, request.byteCount, 0};
+  if (request.bank == RawBank) return {"RAW", request.bytes, request.byteCount, 0};
+  if (UserBanks::contains(request.bank)) return UserBanks::entry(request.bank, request.item);
   if (request.bank == StartupBank) {
     return request.item == TalkoStartup::Point ? phrase("POINT", point)
                                                : spokenDigits[request.item];
@@ -186,6 +198,20 @@ Entry bankEntry(const Request &request) {
   const char *label = code >= FirstEffectCode ? emyEffectLabels[code - FirstEffectCode]
                                              : sj_sound_name(code);
   return sound(label, code);
+}
+
+Report::Report(const Request &request, Event event) : request(request), event(event) {
+  if (UserBanks::contains(request.bank)) {
+    std::strcpy(userLabel, bankEntry(request).label);
+  }
+}
+
+bool previewAudio(const uint8_t *bytes, uint8_t count) {
+  if (audioBusy() || errorControl.load(std::memory_order_acquire)) return false;
+  Request request{gateEpoch.load(std::memory_order_relaxed), RawBank, 0, PlaybackMode::Speech};
+  request.byteCount = count;
+  std::memcpy(request.bytes, bytes, count);
+  return queue_try_add(&requests, &request);
 }
 
 bool loadEntry(const Entry &entry) {
@@ -346,6 +372,7 @@ void renderEntry(const Request &request) {
 int formatReport(char *line, size_t capacity, const Report &report) {
   const auto &request = report.request;
   const Entry entry = bankEntry(request);
+  const char *label = UserBanks::contains(request.bank) ? report.userLabel : entry.label;
   char nativeDetails[32] = {};
   if (!entry.bytes) {
     if (entry.singleCode >= FirstEffectCode) {
@@ -360,18 +387,18 @@ int formatReport(char *line, size_t capacity, const Report &report) {
   if (report.event == Event::Play) {
     return snprintf(line, capacity, "PLAY bank=%u item=%u label=%s%s mode=%s\r\n",
                     unsigned(request.bank), unsigned(request.item) + 1,
-                    entry.label, nativeDetails, mode);
+                    label, nativeDetails, mode);
   }
   if (report.event == Event::Queued) {
     return snprintf(line, capacity,
                     "QUEUE bank=%u item=%u label=%s%s pending=%u buffer_bytes=%u\r\n",
-                    unsigned(request.bank), unsigned(request.item) + 1, entry.label,
+                    unsigned(request.bank), unsigned(request.item) + 1, label,
                     nativeDetails, unsigned(report.pending), unsigned(report.bufferBytes));
   }
   if (report.event == Event::Dropped) {
     return snprintf(line, capacity, "DROP bank=%u item=%u label=%s%s mode=%s reason=full\r\n",
                     unsigned(request.bank), unsigned(request.item) + 1,
-                    entry.label, nativeDetails, mode);
+                    label, nativeDetails, mode);
   }
   const char *status = report.event == Event::Done ? "done" :
                        report.event == Event::Cut ? "cut" : "error";
@@ -380,7 +407,7 @@ int formatReport(char *line, size_t capacity, const Report &report) {
                   "RESULT bank=%u item=%u label=%s status=%s blocks=%lu avg_us=%lu "
                   "peak_us=%lu budget_us=%u late_blocks=%lu underrun_events=%lu "
                   "underrun_samples=%lu%s mode=%s\r\n",
-                  unsigned(request.bank), unsigned(request.item) + 1, entry.label, status,
+                  unsigned(request.bank), unsigned(request.item) + 1, label, status,
                   (unsigned long)report.blocks, (unsigned long)meanUs,
                   (unsigned long)report.peakUs, blockBudgetUs, (unsigned long)report.lateBlocks,
                   (unsigned long)report.underrunEvents, (unsigned long)report.underrunSamples,
@@ -392,6 +419,7 @@ int formatReport(char *line, size_t capacity, const Report &report) {
 bool core1_separate_stack = true;
 
 void setupAudio() {
+  UserBanks::begin();
   queue_init(&requests, sizeof(Request), PendingCapacity);
   queue_init(&reports, sizeof(Report), 16);
   queue_init(&playbackEvents, sizeof(PlaybackEvent), 64);
@@ -449,6 +477,7 @@ void loop1() {
 }
 
 void triggerAudio(uint8_t bank, uint8_t item, PlaybackMode mode) {
+  if (UserBanks::contains(bank) && !UserBanks::populated(bank, item)) return;
   if (mode == PlaybackMode::Speech) {
     if(voiceBusy.load(std::memory_order_acquire) || playedCode.load(std::memory_order_relaxed) ||
        !queue_is_empty(&requests))return;
@@ -582,6 +611,7 @@ void serviceConsole() {
   static size_t sent = 0;
   static size_t length = 0;
   static bool statusPending = false;
+  static char userReply[UserBanks::ReplyBytes];
   Report report;
   static Report lastCompleted{};
   static bool haveLast = false, requestLast = false;
@@ -599,6 +629,8 @@ void serviceConsole() {
     panelPending = panelMonitor = false;
     statsEnabled = false;
     sent = length;
+    userReply[0] = '\0';
+    UserBanks::disconnect();
     while (queue_try_remove(&reports, &report)) {
       if (report.event == Event::Done || report.event == Event::Cut) {
         lastCompleted = report; haveLast = true;
@@ -611,7 +643,7 @@ void serviceConsole() {
     return;
   }
   // Bound receive work so long commands cannot starve the panel.
-  for (uint n = 0; n < 32 && Serial.available(); ++n) {
+  for (uint n = 0; n < 32 && !userReply[0] && Serial.available(); ++n) {
     const int byte = Serial.read();
     if (byte == request[requestOffset]) {
       if (++requestOffset == sizeof(request) - 1) {
@@ -636,7 +668,14 @@ void serviceConsole() {
           injected=true;panelPending=true;
         }else
 #endif
-        if (!strcmp(command, "CUT")) stopAudio();
+        if (!strcmp(command, "USER DEVICE")) {
+          snprintf(userReply, sizeof(userReply), "DEVICE %s %s %u", FirmwareVersion, FirmwareBuild,
+                   unsigned(UserBanks::Slots));
+        } else if (!strncmp(command, "USER ", 5)) {
+          const bool canSave = !audioBusy() && !errorControl.load(std::memory_order_acquire) &&
+                               queue_is_empty(&playbackEvents);
+          UserBanks::command(command + 5, userReply, canSave, previewAudio);
+        } else if (!strcmp(command, "CUT")) stopAudio();
         else if (!strcmp(command, "STATUS")) {statusPending = true;panelPending=true;}
         else if (!strcmp(command,"PANEL")) panelPending=true;
         else if (!strcmp(command,"MONITOR ON")) panelMonitor=true;
@@ -646,10 +685,10 @@ void serviceConsole() {
         else if (!strcmp(command, "LAST")) requestLast = true;
         else if ((sscanf(command, "PLAY %u %u", &bank, &item) == 2 ||
                   sscanf(command, "QUEUE %u %u", &bank, &item) == 2) &&
-                 bank < BankCount && item >= 1 && item <= banks[bank].count) {
+                 bank < UserBanks::End && item >= 1 && item <= UserBanks::bankSize(bank)) {
           triggerAudio(bank, item - 1, command[0] == 'Q' ? PlaybackMode::Queue : PlaybackMode::Speech);
         } else if (!strncmp(command, "RAW ", 4) && !audioBusy()) {
-          Request raw{gateEpoch.load(std::memory_order_relaxed), uint8_t(BankCount + 1), 0,
+          Request raw{gateEpoch.load(std::memory_order_relaxed), RawBank, 0,
                       PlaybackMode::Speech};
           char *at = command + 4;
           bool valid = true;
@@ -658,7 +697,7 @@ void serviceConsole() {
             if (!*at) break;
             char *end;
             long value = strtol(at, &end, 10);
-            if (end == at || value < 0 || value > 255 || raw.byteCount == 64 ||
+            if (end == at || value < 0 || value > 255 || raw.byteCount == sizeof(raw.bytes) ||
                 (*end && *end != ' ' && *end != ',')) { valid = false; break; }
             raw.bytes[raw.byteCount++] = uint8_t(value);
             at = end;
@@ -679,17 +718,14 @@ void serviceConsole() {
 
   if (sent == length) {
     int count;
-    if (statusPending) {
+    if (userReply[0]) {
+      count = snprintf(line, sizeof(line), "\x1eUSER %s\x1f", userReply);
+      userReply[0] = '\0';
+    } else if (statusPending) {
       count = snprintf(line, sizeof(line),
                        "Talko_SpeakJet %s build=%s engine=%s sample_hz=%u "
                        "block_samples=%u budget_us=%u prefill_samples=%u\r\n",
-                       FirmwareVersion,
-#ifdef TALKO_DIAGNOSTICS
-                       "diagnostic",
-#else
-                       "normal",
-#endif
-                       SJ_VERSION,
+                       FirmwareVersion, FirmwareBuild, SJ_VERSION,
                        unsigned(SJ_SAMPLE_RATE), BlockSamples, blockBudgetUs,
                        PrefillSamples);
       statusPending = false;
@@ -709,7 +745,7 @@ void serviceConsole() {
         const uint bank = playback.label >> 8, item = (playback.label & 255) - 1;
         const Request label{0, uint8_t(bank), uint8_t(item), PlaybackMode::Speech};
         count = snprintf(line, sizeof(line), "%s\r\n",
-                         bank == FreezeBank ? "ERROR" : bank > StartupBank ? "RAW" : bankEntry(label).label);
+                         bankEntry(label).label);
       }
     } else if (mouthEnabled && playedCode.load(std::memory_order_relaxed) != lastMouth) {
       lastMouth = playedCode.load(std::memory_order_relaxed);

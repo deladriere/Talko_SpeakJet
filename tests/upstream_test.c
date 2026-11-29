@@ -222,6 +222,35 @@ static void test_controls(void) {
   sj_free(sj);
 }
 
+static size_t accent_audio(sj_chip *sj, uint8_t modifier, uint8_t code, float **out) {
+  sj_power_on(sj);
+  sj_seed(sj, 1);
+  if (modifier) sj_write_byte(sj, modifier);
+  sj_write_byte(sj, code);
+  return render(sj, out);
+}
+
+static void test_accents(void) {
+  sj_chip *sj = sj_new();
+  float plain[4096], *pcm;
+  for (unsigned code = 128; code <= 199; ++code) {
+    const size_t n = accent_audio(sj, 0, code, &pcm);
+    if (n > sizeof(plain) / sizeof(plain[0])) {
+      FAIL("phoneme %u exceeds the comparison buffer", code);
+      continue;
+    }
+    memcpy(plain, pcm, n * sizeof(float));
+    for (unsigned modifier = 14; modifier <= 15; ++modifier) {
+      const size_t m = accent_audio(sj, modifier, code, &pcm);
+      if (n != m || !memcmp(plain, pcm, n * sizeof(float)))
+        FAIL("one-shot command %u did not change phoneme %u without changing its duration", modifier, code);
+      if (sj->stress || sj->relax)
+        FAIL("one-shot command %u survived the end of phoneme %u", modifier, code);
+    }
+  }
+  sj_free(sj);
+}
+
 static void test_names(void) {
   if (strcmp(sj_sound_name(128), "IY") != 0 || strcmp(sj_sound_name(199), "PO") != 0 ||
       strcmp(sj_sound_name(200), "R0") != 0 || strcmp(sj_sound_name(254), "M2") != 0)
@@ -254,6 +283,7 @@ int main(void) {
   test_output_range();
   test_write_byte();
   test_controls();
+  test_accents();
   test_names();
 
   if (failures != 0) {

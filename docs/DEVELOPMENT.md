@@ -1,12 +1,12 @@
 # Development
 
-The normal release is Talko_SpeakJet **1.0** for RP2040, using a maintained
+The normal release is Talko_SpeakJet **1.1** for RP2040, using a maintained
 port of Andrew Davie’s [SpeakJet 0.5.5](https://github.com/andrew-davie/SpeakJet/tree/b05428e95fb1e2f3dba4fb7a62f9f89320364e49).
 These notes preserve the port’s behavior and optimizations during engine updates.
 
 ## Talko-specific implementation: preserve during upstream updates
 
-The Talko firmware version (currently **Talko_SpeakJet 1.0**) is separate
+The Talko firmware version (currently **Talko_SpeakJet 1.1**) is separate
 from the embedded SpeakJet engine version (**0.5.5**). This is a maintained
 RP2040 port, not an unmodified copy of the desktop emulator.
 
@@ -107,6 +107,51 @@ Console can request the optional mouth stream with `RS + SAM + US`
 on enable and follows the samples consumed by PWM, including pauses and cuts.
 Effects have readable labels and a silence mouth pose. Plain serial monitors receive labels only. Diagnostic output requires an
 explicit command; the Console handshake explicitly enables animation.
+
+### User vocabulary
+
+Banks E–I have decimal playback IDs 14–18 and ten fixed slots each. A blank
+slot is silent. User entries follow the factory playback path in Speech, Gate
+and Queue modes, with the stored UTF-8 label and the same playback-time Console
+phoneme events.
+
+The editor sends newline-terminated `USER` commands over USB CDC
+at 115200. Replies are framed as `RS + USER + space + reply + US`.
+`RS` and `US` are bytes 0x1E and 0x1F. Labels and playback
+events keep their existing formats. Run one editor command at a time.
+
+| Command after `USER` | Reply |
+|---|---|
+| `INFO` | `INFO 1 READY` or `INFO 1 UNAVAILABLE` |
+| `CAPS` | `CAPS COMMANDS` advertises support for parameterized commands. |
+| `DEVICE` | `DEVICE 1.1 normal 10` gives firmware version, build and slots per bank. |
+| `READ E 1` | `SLOT E 1 labelHex dataHex` |
+| `PREVIEW dataHex` | `OK PREVIEW` when queued for playback |
+| `BEGIN E` | `OK BEGIN` to start a bank replacement |
+| `PUT E 1 labelHex dataHex` | `OK PUT` for a validated slot |
+| `SAVE E` | `OK SAVE` after all ten slots are verified and committed |
+
+Use `- -` for an empty slot. Each label has up to 32 UTF-8 bytes.
+Each sequence has up to 64 native SpeakJet bytes, including pauses P0–P6,
+the FAST, SLOW, STRESS and RELAX modifiers, and audio effects. The firmware
+also validates RESET and the two-byte commands VOLUME, SPEED, PITCH, BEND,
+REPEAT and DELAY. The command byte must be followed by its value byte. Valid
+maximums are 127 (VOLUME and SPEED), 15 (BEND) and 255 (PITCH, REPEAT and
+DELAY). The editor represents the pair as `\BEND(5)` and counts both bytes.
+The firmware reads the first ten slots of legacy test bank files directly.
+Stress and Relax use a two-semitone shift on voiced phonemes and a mild
+level change on the entire phoneme. This approximates the manual's
+high- and low-tone commands.
+The firmware can reply `ERR BUSY`, `ERR STORAGE`,
+`ERR DATA`, `ERR TRANSACTION` or `ERR COMMAND`.
+An incomplete or disconnected transfer leaves the live bank intact.
+
+A 64 KiB LittleFS partition sits ahead of the Arduino EEPROM area. Core 0
+loads banks into RAM at boot. Save writes a versioned, checksummed temporary
+file, reads it back, then renames it over the saved bank while playback is
+idle. A failed read produces a storage error. An erased partition is
+initialized on first boot. A failed mount over existing data leaves the
+partition available for recovery.
 
 ## Builds and measurements
 

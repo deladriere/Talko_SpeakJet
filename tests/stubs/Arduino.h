@@ -7,7 +7,8 @@
 using std::min;using std::max;
 #define __isr
 #define __not_in_flash_func(name) name
-inline void tight_loop_contents(){}
+inline void (*testSpin)() = nullptr;
+inline void tight_loop_contents(){if(testSpin)testSpin();}
 template<class T> T constrain(T v,T lo,T hi){return min(hi,max(lo,v));}
 constexpr int PWM_IRQ_WRAP=0;
 inline void irq_set_exclusive_handler(int,void(*)()){}

@@ -1,8 +1,9 @@
 # Bank catalogue
 
-The display uses 0–9, then A, b, C and d. Serial commands use decimal bank
-numbers 0–13 and entry numbers starting at 1. SOUND/CV scans each row left to
-right. There are 16 entries per curated bank.
+The factory banks use display glyphs 0–9, then A, b, C and d. Serial commands
+use decimal bank numbers 0–13 and entry numbers starting at 1. SOUND/CV scans
+each row left to right. There are 16 entries per curated bank. The five user
+banks E–I have ten slots each and use [the vocabulary editor](../GUI/index.html).
 
 ## Words, syllables and numbers
 
